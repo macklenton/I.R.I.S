@@ -1,0 +1,2 @@
+# Base JARVIS v1 uses only Python standard-library modules.
+# Optional future phases may add packages here.
