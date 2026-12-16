@@ -1,0 +1,86 @@
+
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&display=swap');
+
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", sans-serif;
+  --font-display: "Space Grotesk", sans-serif;
+  --font-mono: "JetBrains Mono", monospace;
+
+  --color-iris-bg: #060A12;
+  --color-iris-panel: #0C1421;
+  --color-iris-panel-light: #111D2D;
+  --color-iris-cyan: #00D9FF;
+  --color-iris-blue: #368BFF;
+  --color-iris-text: #E8F1FA;
+  --color-iris-muted: #8292A8;
+}
+
+:root {
+  font-family: var(--font-sans);
+  color: #E8F1FA;
+  background: #060A12;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-optical-sizing: auto;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  min-width: 360px;
+  min-height: 100%;
+  background: #060A12;
+}
+
+body {
+  margin: 0;
+  min-width: 360px;
+  min-height: 100vh;
+  background: #060A12;
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid #00D9FF;
+  outline-offset: 3px;
+}
+
+::selection {
+  color: #E8F1FA;
+  background: rgba(0, 217, 255, 0.3);
+}
+
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: #060A12;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #24364A;
+  border-radius: 10px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #00D9FF;
+}
