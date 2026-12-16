@@ -1,9 +1,9 @@
 
 from .file_tools import search_files, open_path, open_known_folder
-from .windows_tools import launch_app, system_status
+from .windows_tools import launch_app, launch_chrome, system_status
 from .ai import ask_ollama
 from .agents.scout.scout import Scout
-
+from urllib.parse import urlencode
 HELP = """IRIS COMMAND GUIDE
 
 General:
@@ -18,12 +18,17 @@ File commands:
   open downloads               Open your Downloads folder
   open documents               Open your Documents folder
   open desktop                 Open your Desktop
+  open chrome                  Open Google Chrome
+  open chrome <URL>            Open Chrome at a website
 
 Scout intelligence:
   scout find <filename>        Find project files
   scout search <keyword>       Search inside project files
   scout read "<full path>"     Read a permitted text file
   scout inspect "<folder>"     Inspect a project structure
+  scout web <question>         Search the internet
+  scout research <topic>       Investigate a topic and extract sources
+  scout extract <URL>          Read a webpage
 
 Windows:
   launch vscode                Open Visual Studio Code
@@ -114,6 +119,49 @@ class CommandRouter:
             if lower.startswith("scout "):
                 return self._handle_scout(text)
 
+            
+            if lower.startswith("open chrome"):
+                target = text[len("open chrome"):].strip()
+
+                # Understand different ways of requesting navigation.
+                prefixes = (
+                    "and search for ",
+                    "and search ",
+                    "and go to ",
+                    "and navigate to ",
+                    "search for ",
+                    "search ",
+                    "go to ",
+                    "navigate to ",
+                )
+
+                for prefix in prefixes:
+                    if target.casefold().startswith(prefix):
+                        target = target[len(prefix):].strip()
+                        break
+
+                if not target:
+                    ok, message = launch_chrome()
+                    return message
+
+                # A URL means navigate directly to that website.
+                if target.casefold().startswith(("https://", "http://")):
+                    url = target
+
+                # A domain without a scheme is treated as a website.
+                elif "." in target and " " not in target:
+                    url = "https://" + target
+
+                # Ordinary words mean perform a Google search.
+                else:
+                    url = (
+                        "https://www.google.com/search?"
+                        + urlencode({"q": target})
+                    )
+
+                ok, message = launch_chrome(url)
+                return message
+
             if lower.startswith("open "):
                 target = text[5:].strip()
 
@@ -125,6 +173,7 @@ class CommandRouter:
                     ok, message = open_path(target)
 
                 return message
+
 
             if lower.startswith("launch "):
                 ok, message = launch_app(text[7:])
@@ -188,8 +237,16 @@ class CommandRouter:
         if operation == "inspect":
             path = argument.strip().strip('"')
             return self.scout.inspect_project(path)
+        if operation == "web":
+            return self.scout.search_internet(argument)
+
+        if operation == "research":
+            return self.scout.research_topic(argument)
+
+        if operation == "extract":
+            return self.scout.read_webpage(argument)
 
         return (
             f"Unknown Scout operation: {operation}\n"
-            "Available operations: find, search, read, inspect."
+            "Available operations: find, search, read, inspect, web."
         )

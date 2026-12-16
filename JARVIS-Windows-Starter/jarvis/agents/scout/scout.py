@@ -1,4 +1,4 @@
-
+from .web_intelligence import search_web, research_web, extract_webpages
 from .file_intelligence import (
     search_filename,
     search_content,
@@ -12,6 +12,16 @@ class Scout:
 
     def __init__(self, config):
         self.roots = config["search_roots"]
+    def search_internet(self, query):
+        return search_web(query)
+    def search_internet(self, query):
+        return search_web(query)
+
+    def research_topic(self, query):
+        return research_web(query)
+
+    def read_webpage(self, url):
+        return extract_webpages(url)
 
     def find_files(self, query):
         results = search_filename(query, self.roots)
