@@ -9,7 +9,14 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from pydantic import BaseModel, Field
+from typing import Literal
 
+from .conversation import ConversationEngine, OpenRouterError
+from io import BytesIO
+from fastapi.responses import StreamingResponse, FileResponse
+from fastapi.staticfiles import StaticFiles
+
+from .voice import VoiceService
 from .config import load_config
 from .agents.scout.scout import Scout
 from .file_tools import (
@@ -19,22 +26,55 @@ from .file_tools import (
 )
 from .windows_tools import launch_chrome
 logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger("iris.api")
 
+logger = logging.getLogger("iris.api")
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+FRONTEND_DIST = (
+    PROJECT_ROOT
+    / "iris-desktop-ui"
+    / "dist"
+)
 ALLOWED_ORIGINS = {
     "http://127.0.0.1:5173",
     "http://localhost:5173",
+    "http://127.0.0.1:8000",
 }
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.scout = Scout(load_config())
+    app.state.voice = VoiceService()
+    app.state.conversation = ConversationEngine()
+
     logger.info("IRIS Scout API initialized.")
+    logger.info("IRIS Voice API initialized.")
+    logger.info("IRIS Conversation API initialized.")
 
-    yield
+    try:
+        yield
+    finally:
+        try:
+            await app.state.conversation.close()
+            logger.info("IRIS conversation client closed.")
+        finally:
+            app.state.voice.close()
+            logger.info("IRIS API shut down.")
 
-    logger.info("IRIS Scout API shutting down.")
+
+class SpeakRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=1000)
+
+
+class ConversationMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=4000)
+
+
+class ConversationRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=4000)
+    history: list[ConversationMessage] = Field(default_factory=list)
 
 
 app = FastAPI(
@@ -44,14 +84,19 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-
 @app.get("/")
 def root():
+    index_file = FRONTEND_DIST / "index.html"
+
+    if index_file.is_file():
+        return FileResponse(index_file)
+
     return {
         "application": "IRIS",
         "message": "IRIS Local API is running.",
         "health": "/api/health",
         "documentation": "/docs",
+        "dashboard": "Production frontend not built.",
     }
 
 
@@ -188,6 +233,125 @@ def health_check():
         "status": "online",
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
+
+@app.post("/api/conversation")
+async def conversation_chat(request: Request, payload: ConversationRequest):
+    """Generate a conversational response using IRIS's hosted AI provider."""
+
+    if request.headers.get("origin") not in ALLOWED_ORIGINS:
+        raise HTTPException(
+            status_code=403,
+            detail="Conversation requests must come from the IRIS dashboard.",
+        )
+
+    try:
+        history = [
+            {"role": item.role, "content": item.content}
+            for item in payload.history[-12:]
+        ]
+
+        answer = await request.app.state.conversation.respond(
+            payload.message,
+            history,
+        )
+
+        return {
+            "ok": True,
+            "agent": "IRIS",
+            "response": answer,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }
+
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+
+    except OpenRouterError as error:
+        logger.warning("IRIS conversation provider error: %s", error)
+        raise HTTPException(status_code=502, detail=str(error))
+
+    except Exception:
+        logger.exception("IRIS conversation request failed.")
+        raise HTTPException(
+            status_code=500,
+            detail="IRIS could not generate a response. Check the backend console.",
+        )
+
+
+@app.get("/api/voice/status")
+def voice_status(request: Request):
+    return request.app.state.voice.get_status()
+
+@app.get("/api/voice/events")
+def voice_events(request: Request):
+    """Deliver recognized voice commands to the IRIS dashboard."""
+
+    if request.headers.get("origin") not in ALLOWED_ORIGINS:
+        raise HTTPException(
+            status_code=403,
+            detail="Voice events must be requested from the IRIS dashboard.",
+        )
+
+    event = request.app.state.voice.get_next_event()
+
+    return {
+        "ok": True,
+        "event": event,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+@app.post("/api/voice/listen/start")
+def voice_listen_start(request: Request):
+    if request.headers.get("origin") not in ALLOWED_ORIGINS:
+        raise HTTPException(
+            status_code=403,
+            detail="Listening requests must come from the IRIS dashboard.",
+        )
+
+    try:
+        return request.app.state.voice.start_listening()
+    except RuntimeError as error:
+        raise HTTPException(status_code=503, detail=str(error))
+
+
+@app.post("/api/voice/listen/stop")
+def voice_listen_stop(request: Request):
+    if request.headers.get("origin") not in ALLOWED_ORIGINS:
+        raise HTTPException(
+            status_code=403,
+            detail="Listening requests must come from the IRIS dashboard.",
+        )
+
+    try:
+        return request.app.state.voice.stop_listening()
+    except RuntimeError as error:
+        raise HTTPException(status_code=503, detail=str(error))
+
+@app.post("/api/voice/speak")
+def voice_speak(request: Request, payload: SpeakRequest):
+    if request.headers.get("origin") not in ALLOWED_ORIGINS:
+        raise HTTPException(
+            status_code=403,
+            detail="Speech requests must come from the IRIS dashboard.",
+        )
+
+    try:
+        audio = request.app.state.voice.speak(payload.text)
+
+        return StreamingResponse(
+            BytesIO(audio),
+            media_type="audio/mpeg",
+            headers={
+                "Content-Disposition": 'inline; filename="iris-speech.mp3"',
+                "Cache-Control": "no-store",
+            },
+        )
+
+    except RuntimeError as error:
+        raise HTTPException(
+            status_code=503,
+            detail=str(error),
+        )
 
 
 @app.post("/api/scout/research")
@@ -416,3 +580,18 @@ def HTTPExceptionResponseForbidden():
             "detail": "Requests from this origin are not allowed."
         },
     )
+# Serve the production React dashboard.
+# This must remain after all API route definitions.
+if FRONTEND_DIST.is_dir():
+    app.mount(
+        "/",
+        StaticFiles(
+            directory=str(FRONTEND_DIST),
+            html=True,
+        ),
+        name="iris_dashboard",
+    )
+
+    logger.info("IRIS production dashboard mounted.")
+else:
+    logger.warning("IRIS production dashboard was not found.")

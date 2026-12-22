@@ -1,7 +1,7 @@
+
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowUp,
-  Mic,
   Radio,
   Sparkles,
   BookOpen,
@@ -14,9 +14,9 @@ import {
   ExternalLink,
   ChevronDown,
   ShieldCheck,
-  CheckCircle2,
   FolderOpen,
   FileText,
+  Volume2,
 } from "lucide-react";
 
 import NeuralSphere from "./NeuralSphere";
@@ -30,7 +30,17 @@ import {
   searchLocalFoldersWithScout,
   openLocalPath,
   openChrome,
+  speakWithIris,
+  chatWithIris,
+  startVoiceListening,
+  stopVoiceListening,
+  getVoiceEvent,
 } from "../services/irisBridge";
+
+/* -------------------------------------------------------
+   CONFIGURATION
+------------------------------------------------------- */
+
 const MODES = [
   {
     id: "research",
@@ -50,17 +60,36 @@ const MODES = [
     description: "Technical research and documentation",
     icon: Code2,
   },
+  {
+    id: "conversation",
+    label: "Conversation",
+    description: "Natural conversation with IRIS",
+    icon: Sparkles,
+  },
 ];
 
 const REQUEST_HANDLERS = {
   research: researchWithScout,
   search: searchWithScout,
   programming: researchProgrammingWithScout,
-
   local_folders: () => listFoldersWithScout(200),
   local_files: searchLocalFilesWithScout,
   local_folder_search: searchLocalFoldersWithScout,
 };
+
+const INITIAL_MESSAGE = {
+  id: "welcome",
+  role: "assistant",
+  agent: "scout",
+  text:
+    "Your IRIS intelligence system is ready. Scout is connected to the Python runtime. What would you like to investigate?",
+  operation: null,
+  timestamp: new Date().toISOString(),
+};
+
+/* -------------------------------------------------------
+   LOCAL REQUEST CLASSIFICATION
+------------------------------------------------------- */
 
 function classifyLocalRequest(query) {
   const normalised = query
@@ -68,9 +97,8 @@ function classifyLocalRequest(query) {
     .replace(/[?!.,]/g, "")
     .trim();
 
-  const isAction = /\b(find|search|locate|show|list|display|open)\b/.test(
-    normalised,
-  );
+  const isAction =
+    /\b(find|search|locate|show|list|display|open)\b/.test(normalised);
 
   if (!isAction) return null;
 
@@ -92,7 +120,6 @@ function classifyLocalRequest(query) {
     return "local_files";
   }
 
-  // A general "find X" request defaults to local file discovery.
   if (/^(find|locate)\b/.test(normalised)) {
     return "local_files";
   }
@@ -113,14 +140,31 @@ function extractLocalSearchTerm(query) {
     .trim()
     .replace(/^["']|["']$/g, "");
 }
+function getChromeCommandTarget(query) {
+  const cleaned = stripWakePhrase(query);
 
-const INITIAL_MESSAGE = {
-  id: "welcome",
-  role: "assistant",
-  text: "Your IRIS intelligence system is ready. Scout is connected to the Python runtime. What would you like to investigate?",
-  operation: null,
-  timestamp: new Date().toISOString(),
-};
+  const searchMatch = cleaned.match(
+    /^open\s+(?:google\s+)?chrome\s+and\s+search(?:\s+for)?\s+(.+)$/i
+  );
+
+  if (searchMatch) {
+    return searchMatch[1].trim();
+  }
+
+  const openMatch = cleaned.match(
+    /^open\s+(?:google\s+)?chrome(?:\s+(.*))?$/i
+  );
+
+  if (openMatch) {
+    return (openMatch[1] || "").trim();
+  }
+
+  return null;
+}
+
+/* -------------------------------------------------------
+   REPORT FORMATTING
+------------------------------------------------------- */
 
 function formatTimestamp(timestamp) {
   if (!timestamp) return "";
@@ -142,12 +186,14 @@ function isSectionHeading(line) {
 
   if (/^[=\-_]{3,}$/.test(value)) return false;
 
-  return /^[A-Z][A-Z0-9\s&—:()/-]+$/.test(value) && /[A-Z]/.test(value);
+  return /^[A-Z][A-Z0-9\s&—:()/-]+$/.test(value) &&
+    /[A-Z]/.test(value);
 }
 
 function splitReportSections(text) {
   const lines = String(text || "").split("\n");
   const sections = [];
+
   let current = {
     heading: "",
     lines: [],
@@ -237,12 +283,16 @@ function ReportLine({ line }) {
     );
   }
 
-  const labelMatch = trimmed.match(/^([A-Za-z][A-Za-z0-9 _/-]{1,35}):\s*(.*)$/);
+  const labelMatch = trimmed.match(
+    /^([A-Za-z][A-Za-z0-9 _/-]{1,35}):\s*(.*)$/,
+  );
 
   if (labelMatch && !/^https?:\/\//i.test(labelMatch[1])) {
     return (
       <p className="break-words text-[12px] leading-6 text-slate-300">
-        <span className="font-medium text-slate-400">{labelMatch[1]}:</span>{" "}
+        <span className="font-medium text-slate-400">
+          {labelMatch[1]}:
+        </span>{" "}
         {renderLinkedText(labelMatch[2])}
       </p>
     );
@@ -277,14 +327,18 @@ function ReportContent({ text }) {
             section.heading,
           );
 
-        const isSourceList = /SOURCE LIST|RANKED SOURCES|SEARCH SOURCES/i.test(
-          section.heading,
-        );
+        const isSourceList =
+          /SOURCE LIST|RANKED SOURCES|SEARCH SOURCES/i.test(
+            section.heading,
+          );
 
         const content = (
           <div className="space-y-1">
             {section.lines.map((line, lineIndex) => (
-              <ReportLine key={`${index}-${lineIndex}`} line={line} />
+              <ReportLine
+                key={`${index}-${lineIndex}`}
+                line={line}
+              />
             ))}
           </div>
         );
@@ -294,7 +348,6 @@ function ReportContent({ text }) {
             <details
               key={index}
               className="group overflow-hidden rounded-xl border border-white/[0.07] bg-[#080F1A]/80"
-              open={false}
             >
               <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 transition hover:bg-white/[0.025]">
                 <span className="flex min-w-0 items-center gap-2 text-[10px] font-semibold tracking-[0.13em] text-cyan-300">
@@ -303,7 +356,10 @@ function ReportContent({ text }) {
                   ) : (
                     <Search size={13} />
                   )}
-                  <span className="truncate">{section.heading}</span>
+
+                  <span className="truncate">
+                    {section.heading}
+                  </span>
                 </span>
 
                 <ChevronDown
@@ -334,30 +390,42 @@ function ReportContent({ text }) {
     </div>
   );
 }
-function MessageCard({ message, onRetry, retrying, onOpen, openingPath }) {
+
+/* -------------------------------------------------------
+   MESSAGE CARD
+------------------------------------------------------- */
+
+function MessageCard({
+  message,
+  onRetry,
+  retrying,
+  onOpen,
+  openingPath,
+  onSpeak,
+  speakingMessageId,
+  speechError,
+}) {
   const isUser = message.role === "user";
   const isError = message.isError;
 
   return (
     <article
-      className={`group relative min-w-0 rounded-2xl border p-4 sm:p-5 ${
-        isUser
-          ? "ml-3 border-cyan-400/15 bg-cyan-400/[0.055] sm:ml-10"
-          : isError
-            ? "mr-3 border-amber-400/20 bg-amber-400/[0.045] sm:mr-8"
-            : "mr-3 border-white/[0.07] bg-[#101A29]/75 sm:mr-8"
-      }`}
+      className={`group relative min-w-0 rounded-2xl border p-4 sm:p-5 ${isUser
+        ? "ml-3 border-cyan-400/15 bg-cyan-400/[0.055] sm:ml-10"
+        : isError
+          ? "mr-3 border-amber-400/20 bg-amber-400/[0.045] sm:mr-8"
+          : "mr-3 border-white/[0.07] bg-[#101A29]/75 sm:mr-8"
+        }`}
     >
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <div
-            className={`flex h-7 w-7 items-center justify-center rounded-lg ${
-              isUser
-                ? "bg-cyan-400/10 text-cyan-300"
-                : isError
-                  ? "bg-amber-400/10 text-amber-300"
-                  : "bg-cyan-400/10 text-cyan-300"
-            }`}
+            className={`flex h-7 w-7 items-center justify-center rounded-lg ${isUser
+              ? "bg-cyan-400/10 text-cyan-300"
+              : isError
+                ? "bg-amber-400/10 text-amber-300"
+                : "bg-cyan-400/10 text-cyan-300"
+              }`}
           >
             {isUser ? (
               <Radio size={14} />
@@ -370,13 +438,12 @@ function MessageCard({ message, onRetry, retrying, onOpen, openingPath }) {
 
           <div>
             <p
-              className={`text-[10px] font-bold tracking-[0.16em] ${
-                isUser
-                  ? "text-cyan-300"
-                  : isError
-                    ? "text-amber-300"
-                    : "text-slate-200"
-              }`}
+              className={`text-[10px] font-bold tracking-[0.16em] ${isUser
+                ? "text-cyan-300"
+                : isError
+                  ? "text-amber-300"
+                  : "text-slate-200"
+                }`}
             >
               {isUser
                 ? "YOU"
@@ -437,6 +504,7 @@ function MessageCard({ message, onRetry, retrying, onOpen, openingPath }) {
               ) : (
                 <RotateCcw size={13} />
               )}
+
               {retrying ? "RETRYING..." : "TRY AGAIN"}
             </button>
           )}
@@ -445,12 +513,40 @@ function MessageCard({ message, onRetry, retrying, onOpen, openingPath }) {
         <div>
           <ReportContent text={message.text} />
 
+          <div className="mt-4 flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onSpeak(message)}
+              disabled={
+                Boolean(speakingMessageId) &&
+                speakingMessageId !== message.id
+              }
+              className="inline-flex items-center gap-2 rounded-lg border border-cyan-400/20 bg-cyan-400/[0.07] px-3 py-2 text-[10px] font-semibold text-cyan-300 transition hover:bg-cyan-400/[0.13] disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <Volume2 size={13} />
+
+              {speakingMessageId === message.id
+                ? "GENERATING / PLAYING..."
+                : "LISTEN TO RESPONSE"}
+            </button>
+          </div>
+
+          {speechError && (
+            <p
+              role="alert"
+              className="mt-2 text-[10px] leading-5 text-amber-300"
+            >
+              {speechError}
+            </p>
+          )}
+
           {message.matches?.length > 0 && (
             <div className="mt-5 space-y-2">
               <div className="flex items-center justify-between">
                 <p className="text-[10px] font-bold tracking-wider text-slate-400">
                   SEARCH RESULTS
                 </p>
+
                 <span className="text-[9px] text-slate-600">
                   {message.matches.length} found
                 </span>
@@ -458,7 +554,8 @@ function MessageCard({ message, onRetry, retrying, onOpen, openingPath }) {
 
               {message.matches.map((match) => {
                 const isOpening = openingPath === match.path;
-                const Icon = match.kind === "folder" ? FolderOpen : FileText;
+                const Icon =
+                  match.kind === "folder" ? FolderOpen : FileText;
 
                 return (
                   <div
@@ -474,6 +571,7 @@ function MessageCard({ message, onRetry, retrying, onOpen, openingPath }) {
                         <p className="truncate text-[12px] font-semibold text-slate-200">
                           {match.name}
                         </p>
+
                         <p
                           className="mt-1 break-all text-[9px] leading-4 text-slate-500"
                           title={match.path}
@@ -490,10 +588,14 @@ function MessageCard({ message, onRetry, retrying, onOpen, openingPath }) {
                       className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-cyan-400/20 bg-cyan-400/[0.08] px-3 py-2 text-[10px] font-semibold text-cyan-200 transition hover:bg-cyan-400/[0.15] disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       {isOpening ? (
-                        <LoaderCircle size={12} className="animate-spin" />
+                        <LoaderCircle
+                          size={12}
+                          className="animate-spin"
+                        />
                       ) : (
                         <ExternalLink size={12} />
                       )}
+
                       {isOpening ? "OPENING" : "OPEN"}
                     </button>
                   </div>
@@ -513,27 +615,202 @@ function MessageCard({ message, onRetry, retrying, onOpen, openingPath }) {
   );
 }
 
-function getChromeCommandTarget(query) {
-  const match = query.trim().match(
-    /^open\s+(?:google\s+)?chrome(?:\s+(.*))?$/i
-  );
-
-  if (!match) return null;
-
-  return (match[1] || "").trim();
+function stripWakePhrase(query) {
+  return String(query || "")
+    .trim()
+    .replace(/^(hey|hello)\s+iris[\s,.:;-]*/i, "")
+    .trim();
 }
+
+
+/* -------------------------------------------------------
+   MAIN ASSISTANT PANEL
+------------------------------------------------------- */
+
 function AssistantPanel({ onActivity }) {
   const [command, setCommand] = useState("");
-  const [mode, setMode] = useState("research");
+  const [mode, setMode] = useState("conversation");
+
+  // Task state and voice playback state are separate.
   const [status, setStatus] = useState("idle");
+
   const [messages, setMessages] = useState([INITIAL_MESSAGE]);
   const [activeRequest, setActiveRequest] = useState(null);
+
   const [openingPath, setOpeningPath] = useState(null);
+
+  const [speakingMessageId, setSpeakingMessageId] = useState(null);
+  const [speechError, setSpeechError] = useState(null);
+  const [speechErrorMessageId, setSpeechErrorMessageId] =
+    useState(null);
+
+  const audioRef = useRef(null);
+  const audioUrlRef = useRef(null);
+  const speechRequestIdRef = useRef(0);
 
   const conversationRef = useRef(null);
   const inputRef = useRef(null);
 
+  // Voice event processing references.
+  const processCommandRef = useRef(null);
+  const statusRef = useRef(status);
+
+  statusRef.current = status;
+
   const isThinking = status === "thinking";
+  const isSpeaking = Boolean(speakingMessageId);
+
+  const neuralStatus = isThinking
+    ? "thinking"
+    : isSpeaking
+      ? "speaking"
+      : "idle";
+
+  const statusLabels = {
+    idle: "SCOUT READY",
+    thinking: "SCOUT PROCESSING",
+    speaking: "IRIS SPEAKING",
+  };
+
+  const activeMode = MODES.find((item) => item.id === mode);
+
+  /* -----------------------------------------------------
+     FISH AUDIO PLAYBACK
+  ----------------------------------------------------- */
+
+  const handleSpeak = async (message) => {
+    // Clicking the active response again stops playback.
+    if (speakingMessageId === message.id) {
+      speechRequestIdRef.current += 1;
+
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current.currentTime = 0;
+        audioRef.current.onended = null;
+        audioRef.current.onerror = null;
+        audioRef.current = null;
+      }
+
+      if (audioUrlRef.current) {
+        URL.revokeObjectURL(audioUrlRef.current);
+        audioUrlRef.current = null;
+      }
+
+      setSpeakingMessageId(null);
+      setSpeechError(null);
+      setSpeechErrorMessageId(null);
+
+      return;
+    }
+
+    // Invalidate an earlier request before starting another.
+    const requestId = ++speechRequestIdRef.current;
+
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.onended = null;
+      audioRef.current.onerror = null;
+      audioRef.current = null;
+    }
+
+    if (audioUrlRef.current) {
+      URL.revokeObjectURL(audioUrlRef.current);
+      audioUrlRef.current = null;
+    }
+
+    setSpeakingMessageId(message.id);
+    setSpeechError(null);
+    setSpeechErrorMessageId(null);
+
+    try {
+      const text = String(message.text || "").trim();
+
+      if (!text) {
+        throw new Error("There is no text to speak.");
+      }
+
+      if (text.length > 1000) {
+        throw new Error(
+          "This response exceeds the current 1,000-character speech limit.",
+        );
+      }
+
+      const audioBlob = await speakWithIris(text);
+
+      // Ignore outdated responses.
+      if (requestId !== speechRequestIdRef.current) {
+        return;
+      }
+
+      if (!(audioBlob instanceof Blob) || audioBlob.size === 0) {
+        throw new Error("Fish Audio returned an empty audio response.");
+      }
+
+      const audioUrl = URL.createObjectURL(audioBlob);
+      audioUrlRef.current = audioUrl;
+
+      const audio = new Audio(audioUrl);
+      audioRef.current = audio;
+
+      const cleanup = () => {
+        if (audioRef.current === audio) {
+          audioRef.current = null;
+          setSpeakingMessageId(null);
+        }
+
+        if (audioUrlRef.current === audioUrl) {
+          URL.revokeObjectURL(audioUrl);
+          audioUrlRef.current = null;
+        }
+      };
+
+      audio.onended = cleanup;
+
+      audio.onerror = () => {
+        if (requestId === speechRequestIdRef.current) {
+          setSpeechError(
+            "The generated audio could not be played.",
+          );
+          setSpeechErrorMessageId(message.id);
+        }
+
+        cleanup();
+      };
+
+      await audio.play();
+    } catch (error) {
+      if (requestId !== speechRequestIdRef.current) {
+        return;
+      }
+
+      console.error("IRIS speech playback failed:", error);
+
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current.onended = null;
+        audioRef.current.onerror = null;
+        audioRef.current = null;
+      }
+
+      if (audioUrlRef.current) {
+        URL.revokeObjectURL(audioUrlRef.current);
+        audioUrlRef.current = null;
+      }
+
+      setSpeakingMessageId(null);
+
+      setSpeechError(
+        error?.message ||
+        "IRIS could not generate or play this response.",
+      );
+
+      setSpeechErrorMessageId(message.id);
+    }
+  };
+
+  /* -----------------------------------------------------
+     CONVERSATION SCROLLING
+  ----------------------------------------------------- */
 
   useEffect(() => {
     const container = conversationRef.current;
@@ -544,7 +821,33 @@ function AssistantPanel({ onActivity }) {
       top: container.scrollHeight,
       behavior: "smooth",
     });
-  }, [messages, status]);
+  }, [messages, status, speakingMessageId]);
+
+  /* -----------------------------------------------------
+     AUDIO RESOURCE CLEANUP
+  ----------------------------------------------------- */
+
+  useEffect(() => {
+    return () => {
+      speechRequestIdRef.current += 1;
+
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current.onended = null;
+        audioRef.current.onerror = null;
+        audioRef.current = null;
+      }
+
+      if (audioUrlRef.current) {
+        URL.revokeObjectURL(audioUrlRef.current);
+        audioUrlRef.current = null;
+      }
+    };
+  }, []);
+
+  /* -----------------------------------------------------
+     SCOUT REQUEST EXECUTION
+  ----------------------------------------------------- */
 
   const executeRequest = async ({
     query,
@@ -553,9 +856,13 @@ function AssistantPanel({ onActivity }) {
   }) => {
     const requestScout = REQUEST_HANDLERS[operation];
 
-    if (!requestScout) return;
+    if (!requestScout) {
+      console.error("Unknown Scout operation:", operation);
+      return;
+    }
 
     setStatus("thinking");
+
     setActiveRequest({
       query,
       operation,
@@ -564,21 +871,27 @@ function AssistantPanel({ onActivity }) {
 
     if (retryMessageId) {
       setMessages((previous) =>
-        previous.filter((message) => message.id !== retryMessageId),
+        previous.filter(
+          (message) => message.id !== retryMessageId,
+        ),
       );
     }
 
     try {
       const requestQuery =
-        operation === "local_files" || operation === "local_folder_search"
+        operation === "local_files" ||
+          operation === "local_folder_search"
           ? extractLocalSearchTerm(query)
           : query;
 
       if (
-        (operation === "local_files" || operation === "local_folder_search") &&
+        (operation === "local_files" ||
+          operation === "local_folder_search") &&
         !requestQuery
       ) {
-        throw new Error("Please specify a file or folder name to search for.");
+        throw new Error(
+          "Please specify a file or folder name to search for.",
+        );
       }
 
       const response = await requestScout(requestQuery);
@@ -586,7 +899,7 @@ function AssistantPanel({ onActivity }) {
       if (!response?.ok || typeof response.result !== "string") {
         throw new Error(
           response?.detail ||
-            "Scout returned an unexpected response. Please try again.",
+          "Scout returned an unexpected response. Please try again.",
         );
       }
 
@@ -595,10 +908,12 @@ function AssistantPanel({ onActivity }) {
         {
           id: `assistant-${Date.now()}`,
           role: "assistant",
+          agent: "scout",
           text: response.result,
           matches: response.matches || [],
           operation: response.operation || operation,
-          timestamp: response.timestamp || new Date().toISOString(),
+          timestamp:
+            response.timestamp || new Date().toISOString(),
         },
       ]);
 
@@ -608,7 +923,8 @@ function AssistantPanel({ onActivity }) {
       );
     } catch (error) {
       const errorMessage =
-        error?.message || "Something went wrong while contacting Scout.";
+        error?.message ||
+        "Something went wrong while contacting Scout.";
 
       setMessages((previous) => [
         ...previous,
@@ -629,36 +945,52 @@ function AssistantPanel({ onActivity }) {
       setActiveRequest(null);
     }
   };
+
+  /* -----------------------------------------------------
+     OPERATOR: OPEN LOCAL FILE OR FOLDER
+  ----------------------------------------------------- */
+
   const handleOpenPath = async (messageId, match) => {
     if (openingPath) return;
 
     setOpeningPath(match.path);
 
     try {
-      const response = await openLocalPath(match.path, match.kind);
+      const response = await openLocalPath(
+        match.path,
+        match.kind,
+      );
 
       if (!response?.ok) {
         throw new Error(
-          response?.detail || "Operator could not open this item.",
+          response?.detail ||
+          "Operator could not open this item.",
         );
       }
 
       setMessages((previous) =>
         previous.map((message) =>
           message.id === messageId
-            ? { ...message, actionStatus: response.result }
+            ? {
+              ...message,
+              actionStatus: response.result,
+            }
             : message,
         ),
       );
 
       onActivity?.("Operator opened item", response.result);
     } catch (error) {
-      const errorMessage = error?.message || "Could not open this item.";
+      const errorMessage =
+        error?.message || "Could not open this item.";
 
       setMessages((previous) =>
         previous.map((message) =>
           message.id === messageId
-            ? { ...message, actionStatus: `Opening failed: ${errorMessage}` }
+            ? {
+              ...message,
+              actionStatus: `Opening failed: ${errorMessage}`,
+            }
             : message,
         ),
       );
@@ -669,22 +1001,28 @@ function AssistantPanel({ onActivity }) {
     }
   };
 
-  const handleSubmit = async (event) => {
-    event.preventDefault();
+  /* -----------------------------------------------------
+     SHARED COMMAND PROCESSOR
+  ----------------------------------------------------- */
+  const processCommand = async (
+    rawQuery,
+    { source = "text" } = {},
+  ) => {
+    const query = stripWakePhrase(rawQuery);
 
-    const query = command.trim();
+    if (!query || statusRef.current === "thinking") return;
 
-    if (!query || isThinking) return;
-
-    setCommand("");
-
-    const chromeTarget = getChromeCommandTarget(query);
+    const chromeTarget = getChromeCommandTarget(rawQuery);
 
     const localOperation =
-      chromeTarget === null ? classifyLocalRequest(query) : null;
+      chromeTarget === null
+        ? classifyLocalRequest(query)
+        : null;
 
     const operation =
-      chromeTarget !== null ? "launch_chrome" : localOperation || mode;
+      chromeTarget !== null
+        ? "launch_chrome"
+        : localOperation || mode;
 
     setMessages((previous) => [
       ...previous,
@@ -697,70 +1035,273 @@ function AssistantPanel({ onActivity }) {
       },
     ]);
 
-    // Explicit Chrome commands belong to Operator, not Scout.
-    if (chromeTarget !== null) {
-      setStatus("thinking");
-      setActiveRequest({
-        query,
-        operation,
-        retryMessageId: null,
-      });
+    setStatus("thinking");
 
-      try {
-        const response = await openChrome(chromeTarget);
+    setActiveRequest({
+      query,
+      operation,
+      retryMessageId: null,
+    });
 
-        if (!response?.ok) {
+    try {
+      // OPERATOR: Computer actions.
+      if (chromeTarget !== null) {
+        const result = await openChrome(chromeTarget);
+
+        if (!result?.ok) {
           throw new Error(
-            response?.detail || "Operator could not launch Chrome.",
+            result?.detail || "Chrome command failed.",
           );
         }
 
-        setMessages((previous) => [
-          ...previous,
-          {
-            id: `operator-${Date.now()}`,
-            role: "assistant",
-            agent: "operator",
-            text: response.result,
-            operation: response.operation,
-            timestamp: response.timestamp || new Date().toISOString(),
-          },
-        ]);
+        const message = {
+          id: `operator-${Date.now()}`,
+          role: "assistant",
+          agent: "operator",
+          text: `Hey Admin, opening Chrome${chromeTarget
+              ? ` and searching for ${chromeTarget}`
+              : ""
+            }.`,
+          operation: "launch_chrome",
+          timestamp: new Date().toISOString(),
+        };
 
-        onActivity?.("Operator launched Chrome", response.result);
-      } catch (error) {
-        const errorMessage = error?.message || "Chrome could not be launched.";
+        setMessages((previous) => [...previous, message]);
 
-        setMessages((previous) => [
-          ...previous,
-          {
-            id: `operator-error-${Date.now()}`,
-            role: "assistant",
-            agent: "operator",
-            text: errorMessage,
-            operation: "launch_chrome",
-            isError: true,
-            timestamp: new Date().toISOString(),
-          },
-        ]);
+        onActivity?.("Operator command", result.result);
 
-        onActivity?.("Chrome launch failed", errorMessage);
-      } finally {
-        setStatus("idle");
-        setActiveRequest(null);
+        if (source === "voice") {
+          await handleSpeak(message);
+        }
+
+        return;
       }
 
-      return;
-    }
+      // SCOUT: Local file operations.
+      if (localOperation) {
+        await executeRequest({
+          query,
+          operation: localOperation,
+        });
+        return;
+      }
 
-    await executeRequest({
-      query,
-      operation,
-    });
+      // SCOUT: Explicit research modes.
+      if (mode !== "conversation") {
+        await executeRequest({
+          query,
+          operation: mode,
+        });
+        return;
+      }
+
+      // IRIS: Natural conversation.
+      const history = messages
+        .filter((message) =>
+          message.id !== "welcome" &&
+          !message.isError &&
+          (
+            message.role === "user" ||
+            (
+              message.role === "assistant" &&
+              message.agent === "iris"
+            )
+          )
+        )
+        .slice(-12)
+        .map((message) => ({
+          role: message.role,
+          content: message.text,
+        }));
+
+      const result = await chatWithIris(query, history);
+
+      if (!result?.ok || !result.response) {
+        throw new Error(
+          result?.detail || "IRIS could not generate a response.",
+        );
+      }
+
+      const message = {
+        id: `iris-${Date.now()}`,
+        role: "assistant",
+        agent: "iris",
+        text: result.response,
+        operation: "conversation",
+        timestamp: result.timestamp || new Date().toISOString(),
+      };
+
+      setMessages((previous) => [...previous, message]);
+
+      onActivity?.("IRIS conversation", query);
+
+      if (source === "voice") {
+        await handleSpeak(message);
+      }
+    } catch (error) {
+      const errorMessage = error?.message || "IRIS request failed.";
+
+      setMessages((previous) => [
+        ...previous,
+        {
+          id: `iris-error-${Date.now()}`,
+          role: "assistant",
+          agent: "iris",
+          text: errorMessage,
+          operation,
+          isError: true,
+          timestamp: new Date().toISOString(),
+        },
+      ]);
+
+      onActivity?.("IRIS error", errorMessage);
+    } finally {
+      setStatus("idle");
+      setActiveRequest(null);
+    }
+  };
+  // Always expose the latest command processor to voice polling.
+  processCommandRef.current = processCommand;
+
+  /* -----------------------------------------------------
+     AUTOMATIC IRIS VOICE LISTENING
+  ----------------------------------------------------- */
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const delay = (milliseconds) =>
+      new Promise((resolve) => {
+        window.setTimeout(resolve, milliseconds);
+      });
+
+    const pollVoiceEvents = async () => {
+      while (!cancelled) {
+        try {
+          const response = await getVoiceEvent();
+          const event = response?.event;
+
+          if (event?.type === "wake_detected") {
+            console.info(
+              "IRIS wake phrase detected:",
+              event.phrase,
+            );
+          }
+
+          if (
+            event?.type === "command" &&
+            typeof event.transcript === "string" &&
+            event.transcript.trim()
+          ) {
+            console.info(
+              "IRIS voice command:",
+              event.transcript,
+            );
+
+            // Hold the recognized command while Scout or
+            // Operator is processing another request.
+            while (
+              !cancelled &&
+              statusRef.current === "thinking"
+            ) {
+              await delay(250);
+            }
+
+            if (
+              !cancelled &&
+              processCommandRef.current
+            ) {
+              await processCommandRef.current(
+                event.transcript,
+                {source: "voice"},
+              );
+            }
+          }
+        } catch (error) {
+          if (!cancelled) {
+            console.error(
+              "IRIS voice event polling failed:",
+              error,
+            );
+
+            await delay(1200);
+          }
+        }
+
+        if (!cancelled) {
+          await delay(350);
+        }
+      }
+    };
+
+    const startVoiceSystem = async () => {
+      try {
+        const response = await startVoiceListening();
+
+        if (cancelled) return;
+
+        if (!response?.ok) {
+          throw new Error(
+            response?.detail ||
+            "IRIS could not start microphone listening.",
+          );
+        }
+
+        console.info("IRIS voice listening started.");
+
+        await pollVoiceEvents();
+      } catch (error) {
+        if (!cancelled) {
+          console.error(
+            "IRIS voice startup failed:",
+            error,
+          );
+        }
+      }
+    };
+
+    startVoiceSystem();
+
+    return () => {
+      cancelled = true;
+
+      stopVoiceListening().catch((error) => {
+        console.error(
+          "IRIS microphone shutdown failed:",
+          error,
+        );
+      });
+    };
+  }, []);
+
+  /* -----------------------------------------------------
+     TEXT INPUT SUBMISSION
+  ----------------------------------------------------- */
+
+  const handleSubmit = async (event) => {
+    event.preventDefault();
+
+    const query = command.trim();
+
+    if (!query || isThinking) return;
+
+    setCommand("");
+
+    await processCommand(query);
   };
 
+  /* -----------------------------------------------------
+     RETRY FAILED REQUEST
+  ----------------------------------------------------- */
+
   const handleRetry = async (message) => {
-    if (isThinking || !message.query || !message.operation) return;
+    if (
+      isThinking ||
+      !message.query ||
+      !message.operation
+    ) {
+      return;
+    }
 
     await executeRequest({
       query: message.query,
@@ -769,19 +1310,18 @@ function AssistantPanel({ onActivity }) {
     });
   };
 
-  const statusLabels = {
-    idle: "SCOUT READY",
-    thinking: "SCOUT PROCESSING",
-  };
-
-  const activeMode = MODES.find((item) => item.id === mode);
+  /* -----------------------------------------------------
+     RENDER
+  ----------------------------------------------------- */
 
   return (
     <section className="relative isolate overflow-hidden rounded-2xl border border-cyan-400/[0.12] bg-[#0C1421] shadow-[0_20px_80px_rgba(0,0,0,0.22)]">
       <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_50%_25%,rgba(0,217,255,0.07),transparent_65%)]" />
 
       <div className="relative px-4 pb-6 pt-5 sm:px-6 sm:pb-7 sm:pt-7">
-        {/* Header */}
+
+        {/* HEADER */}
+
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <p className="font-mono text-[9px] tracking-[0.22em] text-cyan-400">
@@ -798,29 +1338,38 @@ function AssistantPanel({ onActivity }) {
           </div>
 
           <div className="flex items-center gap-2 rounded-full border border-cyan-400/15 bg-cyan-400/[0.05] px-3 py-2">
-            <Sparkles size={13} className="text-cyan-300" />
+            <Sparkles
+              size={13}
+              className="text-cyan-300"
+            />
+
             <span className="text-[9px] font-semibold tracking-wider text-cyan-300">
               SCOUT AGENT
             </span>
           </div>
         </div>
 
-        {/* Neural sphere */}
+        {/* NEURAL SPHERE */}
+
         <div className="relative mt-2">
-          <NeuralSphere status={status} />
+          <NeuralSphere status={neuralStatus} />
         </div>
 
-        {/* Runtime status */}
+        {/* RUNTIME STATUS */}
+
         <div className="text-center">
           <div className="flex items-center justify-center gap-2">
             <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                isThinking ? "animate-pulse bg-blue-400" : "bg-cyan-400"
-              }`}
+              className={`h-1.5 w-1.5 rounded-full ${isThinking
+                ? "animate-pulse bg-blue-400"
+                : isSpeaking
+                  ? "animate-pulse bg-cyan-300"
+                  : "bg-cyan-400"
+                }`}
             />
 
             <h3 className="font-display text-sm font-semibold tracking-[0.22em] text-cyan-200">
-              {statusLabels[status]}
+              {statusLabels[neuralStatus]}
             </h3>
           </div>
 
@@ -829,24 +1378,33 @@ function AssistantPanel({ onActivity }) {
           </p>
         </div>
 
-        {/* Conversation heading */}
+        {/* CONVERSATION HEADING */}
+
         <div className="mb-3 mt-7 flex items-center justify-between gap-3">
           <div>
             <h3 className="text-xs font-semibold text-slate-200">
               Conversation
             </h3>
+
             <p className="mt-1 text-[9px] text-slate-600">
               Your requests and Scout's findings
             </p>
           </div>
 
           <div className="flex items-center gap-1.5 rounded-full border border-emerald-400/10 bg-emerald-400/[0.04] px-2.5 py-1.5">
-            <ShieldCheck size={11} className="text-emerald-400" />
-            <span className="text-[9px] text-emerald-300">READ ONLY</span>
+            <ShieldCheck
+              size={11}
+              className="text-emerald-400"
+            />
+
+            <span className="text-[9px] text-emerald-300">
+              SCOUT READ ONLY
+            </span>
           </div>
         </div>
 
-        {/* Conversation */}
+        {/* CONVERSATION */}
+
         <div
           ref={conversationRef}
           aria-live="polite"
@@ -859,12 +1417,22 @@ function AssistantPanel({ onActivity }) {
               message={message}
               onRetry={handleRetry}
               retrying={
-                isThinking && activeRequest?.retryMessageId === message.id
+                isThinking &&
+                activeRequest?.retryMessageId === message.id
               }
               onOpen={handleOpenPath}
               openingPath={openingPath}
+              onSpeak={handleSpeak}
+              speakingMessageId={speakingMessageId}
+              speechError={
+                speechErrorMessageId === message.id
+                  ? speechError
+                  : null
+              }
             />
           ))}
+
+          {/* PROCESSING INDICATOR */}
 
           {isThinking && (
             <div className="mr-3 rounded-2xl border border-cyan-400/15 bg-cyan-400/[0.045] p-4 sm:mr-8 sm:p-5">
@@ -878,21 +1446,25 @@ function AssistantPanel({ onActivity }) {
 
                 <div className="min-w-0">
                   <p className="text-[10px] font-bold tracking-[0.14em] text-cyan-300">
-                    SCOUT IS WORKING
+                    {activeRequest?.operation === "launch_chrome"
+                      ? "OPERATOR IS WORKING"
+                      : "SCOUT IS WORKING"}
                   </p>
 
                   <p className="mt-1 break-words text-[11px] text-slate-400">
-                    {activeRequest?.operation === "local_folders"
-                      ? "Scanning your configured Windows folders..."
-                      : activeRequest?.operation === "local_files"
-                        ? "Searching your local files..."
-                        : activeRequest?.operation === "local_folder_search"
-                          ? "Searching your local folders..."
-                          : activeRequest?.operation === "search"
-                            ? "Searching for relevant information..."
-                            : activeRequest?.operation === "programming"
-                              ? "Locating technical documentation and evidence..."
-                              : "Investigating your research question..."}
+                    {activeRequest?.operation === "launch_chrome"
+                      ? "Preparing your Chrome request..."
+                      : activeRequest?.operation === "local_folders"
+                        ? "Scanning your configured Windows folders..."
+                        : activeRequest?.operation === "local_files"
+                          ? "Searching your local files..."
+                          : activeRequest?.operation === "local_folder_search"
+                            ? "Searching your local folders..."
+                            : activeRequest?.operation === "search"
+                              ? "Searching for relevant information..."
+                              : activeRequest?.operation === "programming"
+                                ? "Locating technical documentation and evidence..."
+                                : "Investigating your research question..."}
                   </p>
                 </div>
               </div>
@@ -910,14 +1482,15 @@ function AssistantPanel({ onActivity }) {
           <div />
         </div>
 
-        {/* Mode selector */}
+        {/* MODE SELECTOR */}
+
         <div className="mt-5">
-          <div className="mb-2 flex items-center justify-between">
+          <div className="mb-2 flex items-center justify-between gap-3">
             <p className="text-[10px] font-semibold tracking-wider text-slate-400">
               SELECT INTELLIGENCE MODE
             </p>
 
-            <span className="text-[9px] text-slate-600">
+            <span className="text-right text-[9px] text-slate-600">
               {activeMode?.description}
             </span>
           </div>
@@ -930,30 +1503,27 @@ function AssistantPanel({ onActivity }) {
                 <button
                   key={id}
                   type="button"
-                  disabled={isThinking}
                   onClick={() => setMode(id)}
+                  disabled={isThinking}
                   aria-pressed={selected}
-                  className={`flex min-w-0 items-center justify-center gap-2 rounded-xl border px-2 py-3 text-[10px] font-medium transition sm:px-3 ${
-                    selected
-                      ? "border-cyan-400/30 bg-cyan-400/[0.09] text-cyan-300 shadow-[0_0_18px_rgba(0,217,255,0.05)]"
-                      : "border-white/[0.07] bg-white/[0.02] text-slate-500 hover:border-white/20 hover:text-slate-300"
-                  } disabled:cursor-not-allowed disabled:opacity-50`}
+                  className={`flex items-center justify-center gap-2 rounded-lg border p-3 transition disabled:cursor-not-allowed disabled:opacity-50 ${selected
+                    ? "border-cyan-400/30 bg-cyan-400/[0.08] text-cyan-300"
+                    : "border-white/[0.06] text-slate-400 hover:bg-white/[0.04]"
+                    }`}
                 >
-                  <Icon size={14} className="shrink-0" />
-                  <span className="truncate">{label}</span>
-                  {selected && (
-                    <CheckCircle2
-                      size={11}
-                      className="hidden shrink-0 sm:block"
-                    />
-                  )}
+                  <Icon size={15} />
+
+                  <span className="text-[10px] font-semibold">
+                    {label}
+                  </span>
                 </button>
               );
             })}
           </div>
         </div>
 
-        {/* Input */}
+        {/* COMMAND INPUT */}
+
         <form
           onSubmit={handleSubmit}
           className="mx-auto mt-4 flex max-w-3xl items-center gap-2 rounded-xl border border-white/[0.09] bg-[#080E18] p-2 transition focus-within:border-cyan-400/40 focus-within:shadow-[0_0_25px_rgba(0,217,255,0.04)]"
@@ -973,35 +1543,34 @@ function AssistantPanel({ onActivity }) {
           />
 
           <button
-            type="button"
-            disabled
-            aria-label="Voice input not available yet"
-            title="Voice recognition has not been implemented"
-            className="cursor-not-allowed rounded-lg p-3 text-slate-600 opacity-50"
-          >
-            <Mic size={17} />
-          </button>
-
-          <button
             type="submit"
             disabled={!command.trim() || isThinking}
             aria-label="Submit request"
             className="rounded-lg bg-cyan-400 p-3 text-[#06101A] transition hover:bg-cyan-300 disabled:cursor-not-allowed disabled:opacity-30"
           >
             {isThinking ? (
-              <LoaderCircle size={17} className="animate-spin" />
+              <LoaderCircle
+                size={17}
+                className="animate-spin"
+              />
             ) : (
               <ArrowUp size={17} />
             )}
           </button>
         </form>
 
+        {/* FOOTER */}
+
         <div className="mt-3 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-[9px] tracking-wider text-slate-600">
           <span>ENTER TO SUBMIT</span>
+
           <span className="text-slate-700">•</span>
+
           <span>SCOUT IS READ-ONLY</span>
+
           <span className="text-slate-700">•</span>
-          <span>VOICE COMING LATER</span>
+
+          <span>FISH AUDIO SPEECH OUTPUT</span>
         </div>
       </div>
     </section>

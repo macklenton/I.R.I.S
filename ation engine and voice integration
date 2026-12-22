@@ -1,0 +1,13 @@
+ JARVIS-Windows-Starter/jarvis/api.py               | 185 [32m+++[m[31m-[m
+ .../jarvis/conversation/__init__.py                |   8 [32m+[m
+ .../jarvis/conversation/engine.py                  |  79 [32m++[m
+ .../jarvis/conversation/provider.py                | 155 [32m++++[m
+ JARVIS-Windows-Starter/jarvis/voice/__init__.py    |   4 [32m+[m
+ JARVIS-Windows-Starter/jarvis/voice/fish_audio.py  |  31 [32m+[m
+ JARVIS-Windows-Starter/jarvis/voice/service.py     | 904 [32m++++++++++++++++++++[m
+ .../jarvis/voice/speech_recognition.py             | 138 [32m+++[m
+ iris-desktop-ui/src/components/AssistantPanel.jsx  | 947 [32m+++++++++++++++++[m[31m----[m
+ iris-desktop-ui/src/components/NeuralSphere.jsx    | 459 [32m+++++++[m[31m---[m
+ iris-desktop-ui/src/services/irisBridge.js         |  69 [32m+[m[31m-[m
+ iris-desktop-ui/vite.config.js                     |   6 [32m+[m[31m-[m
+ 12 files changed, 2678 insertions(+), 307 deletions(-)

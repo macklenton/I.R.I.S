@@ -89,3 +89,70 @@ export function openLocalPath(path, kind) {
 export function openChrome(target = "") {
   return post("/api/operator/chrome", { target });
 }
+export function startVoiceListening() {
+  return post("/api/voice/listen/start", {});
+}
+
+export function stopVoiceListening() {
+  return post("/api/voice/listen/stop", {});
+}
+export function getVoiceEvent() {
+  return request("/api/voice/events");
+}
+
+export async function speakWithIris(text) {
+  const controller = new AbortController();
+
+  const timeout = window.setTimeout(
+    () => controller.abort(),
+    120000
+  );
+
+  try {
+    const response = await fetch(`${API_BASE_URL}/api/voice/speak`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ text }),
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      let message = "IRIS could not generate speech.";
+
+      try {
+        const data = await response.json();
+        message = data.detail || message;
+      } catch {
+        // Keep the default error message.
+      }
+
+      throw new Error(message);
+    }
+
+    return await response.blob();
+  } catch (error) {
+    if (error.name === "AbortError") {
+      throw new Error("Speech generation timed out.");
+    }
+
+    if (error instanceof TypeError) {
+      throw new Error(
+        "Cannot reach IRIS. Check whether the Python API is running."
+      );
+    }
+
+    throw error;
+  } finally {
+    window.clearTimeout(timeout);
+  }
+}
+
+// IRIS conversational engine — OpenRouter
+export function chatWithIris(message, history = []) {
+  return post("/api/conversation", {
+    message,
+    history: history.slice(-12),
+  });
+}
