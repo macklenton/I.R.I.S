@@ -1,4 +1,3 @@
-﻿
 import os
 import logging
 import time
@@ -14,9 +13,7 @@ class OpenRouterError(RuntimeError):
 
 class OpenRouterProvider:
     def __init__(self):
-        self.api_key = os.getenv(
-            "OPENROUTER_API_KEY", ""
-        ).strip()
+        self.api_key = os.getenv("OPENROUTER_API_KEY", "").strip()
 
         self.base_url = os.getenv(
             "OPENROUTER_BASE_URL",
@@ -31,6 +28,10 @@ class OpenRouterProvider:
         self.timeout = httpx.Timeout(
             45.0,
             connect=10.0,
+        )
+
+        self.max_tokens = int(
+            os.getenv("OPENROUTER_MAX_TOKENS", "1600")
         )
 
         # Reuse one connection pool for the lifetime of IRIS.
@@ -66,7 +67,8 @@ class OpenRouterProvider:
             "model": self.model,
             "messages": messages,
             "temperature": 0.5,
-            "max_tokens": 300,
+            "max_tokens": self.max_tokens,
+            "reasoning": {"effort": "minimal",},
             "stream": False,
         }
 
@@ -95,9 +97,7 @@ class OpenRouterProvider:
                         or "OpenRouter rejected the request."
                     )
                 except (ValueError, AttributeError):
-                    error_message = (
-                        "OpenRouter returned an HTTP error."
-                    )
+                    error_message = "OpenRouter returned an HTTP error."
 
                 logger.error(
                     "OpenRouter HTTP error: %s",
@@ -111,24 +111,144 @@ class OpenRouterProvider:
 
             try:
                 data = response.json()
-                answer = data["choices"][0]["message"]["content"]
 
-            except (
-                ValueError,
-                KeyError,
-                IndexError,
-                TypeError,
-            ):
+            except ValueError:
+                logger.error(
+                    "OpenRouter returned invalid JSON. HTTP=%s",
+                    response.status_code,
+                )
                 raise OpenRouterError(
-                    "OpenRouter returned an unexpected response format."
+                    "OpenRouter returned an invalid response."
                 )
 
-            if not isinstance(answer, str) or not answer.strip():
+            if not isinstance(data, dict):
                 raise OpenRouterError(
-                    "OpenRouter returned an empty response."
+                    "OpenRouter returned an unexpected response structure."
                 )
 
-            return answer.strip()
+            # Some provider errors may be returned inside an HTTP 200 response.
+            provider_error = data.get("error")
+
+            if provider_error:
+                if isinstance(provider_error, dict):
+                    error_message = provider_error.get(
+                        "message",
+                        "Unknown provider error.",
+                    )
+                else:
+                    error_message = str(provider_error)
+
+                logger.error(
+                    "OpenRouter provider error: %s",
+                    str(error_message)[:500],
+                )
+
+                raise OpenRouterError(
+                    f"OpenRouter provider error: {str(error_message)[:300]}"
+                )
+
+            choices = data.get("choices")
+
+            if not isinstance(choices, list) or not choices:
+                logger.error(
+                    "OpenRouter returned no choices. Model=%s ResponseModel=%s",
+                    self.model,
+                    data.get("model"),
+                )
+
+                raise OpenRouterError(
+                    "OpenRouter returned no completion choices. "
+                    "The selected model may be unavailable."
+                )
+
+            choice = choices[0]
+
+            if not isinstance(choice, dict):
+                raise OpenRouterError(
+                    "OpenRouter returned an invalid completion choice."
+                )
+
+            finish_reason = choice.get("finish_reason")
+            message = choice.get("message")
+
+            if not isinstance(message, dict):
+                raise OpenRouterError(
+                    "OpenRouter returned a completion without a valid message."
+                )
+
+            content = message.get("content")
+            answer = ""
+
+            # Standard text response.
+            if isinstance(content, str):
+                answer = content.strip()
+
+            # Some compatible providers return content as text blocks.
+            elif isinstance(content, list):
+                text_parts = []
+
+                for part in content:
+                    if isinstance(part, str):
+                        text_parts.append(part)
+
+                    elif isinstance(part, dict):
+                        if part.get("type") == "text":
+                            text_value = part.get("text")
+
+                            if isinstance(text_value, str):
+                                text_parts.append(text_value)
+
+                answer = "\n".join(text_parts).strip()
+
+            # Record diagnostic metadata without logging the user's message.
+            logger.info(
+                "OpenRouter completion metadata: model=%s finish_reason=%s "
+                "content_type=%s usage=%s",
+                data.get("model"),
+                finish_reason,
+                type(content).__name__,
+                data.get("usage"),
+            )
+
+            if finish_reason == "length":
+                logger.warning(
+                    "OpenRouter response was truncated. "
+                    "Model=%s Usage=%s",
+                    data.get("model"),
+                    data.get("usage"),
+                )
+
+                raise OpenRouterError(
+                    "IRIS received an incomplete response because the "
+                    "model reached its output token limit. "
+                    "Please retry with a shorter request."
+                )
+
+            if answer:
+                return answer
+
+            refusal = message.get("refusal")
+
+            if isinstance(refusal, str) and refusal.strip():
+                raise OpenRouterError(
+                    f"OpenRouter refused the request: {refusal[:300]}"
+                )
+
+            logger.error(
+                "Empty assistant completion. Model=%s FinishReason=%s "
+                "MessageKeys=%s",
+                data.get("model"),
+                finish_reason,
+                list(message.keys()),
+            )
+
+
+
+            raise OpenRouterError(
+                "OpenRouter returned no assistant text. "
+                f"Finish reason: {finish_reason or 'not provided'}. "
+                "Check the backend logs for completion diagnostics."
+            )
 
         except httpx.TimeoutException:
             logger.warning(
