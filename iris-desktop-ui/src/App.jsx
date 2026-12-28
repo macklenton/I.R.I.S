@@ -1,118 +1,130 @@
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from "react";
 
-import Sidebar from './components/Sidebar'
-import Header from './components/Header'
-import AssistantPanel from './components/AssistantPanel'
-import QuickActions from './components/QuickActions'
-import SystemIntelligence from './components/SystemIntelligence'
-import RecentActivity from './components/RecentActivity'
+import Sidebar from "./components/Sidebar";
+import Header from "./components/Header";
+import AssistantPanel from "./components/AssistantPanel";
+import ConversationsPage from "./components/ConversationsPage";
+import QuickActions from "./components/QuickActions";
+import SystemIntelligence from "./components/SystemIntelligence";
+import RecentActivity from "./components/RecentActivity";
 
-import { checkIrisHealth } from './services/irisBridge'
+import { checkIrisHealth } from "./services/irisBridge";
 
 const PAGES = {
   assistant: {
-    title: 'IRIS COMMAND CENTRE',
-    description: 'Your personal intelligence system.',
+    title: "IRIS COMMAND CENTRE",
+    description: "Your personal intelligence system.",
   },
   conversations: {
-    title: 'CONVERSATIONS',
-    description: 'Your assistant conversation history.',
+    title: "CONVERSATIONS",
+    description: "Your assistant conversation history.",
   },
   memory: {
-    title: 'MEMORY CENTRE',
-    description: 'Manage your personal knowledge and stored context.',
+    title: "MEMORY CENTRE",
+    description: "Manage your personal knowledge and stored context.",
   },
   files: {
-    title: 'FILE EXPLORER',
-    description: 'Explore and search your local workspace.',
+    title: "FILE EXPLORER",
+    description: "Explore and search your local workspace.",
   },
   applications: {
-    title: 'APPLICATIONS',
-    description: 'Your Windows application workspace.',
+    title: "APPLICATIONS",
+    description: "Your Windows application workspace.",
   },
   automation: {
-    title: 'AUTOMATION',
-    description: 'Manage planned tasks and workflows.',
+    title: "AUTOMATION",
+    description: "Manage planned tasks and workflows.",
   },
   system: {
-    title: 'SYSTEM MONITOR',
-    description: 'Monitor your computer and IRIS runtime.',
+    title: "SYSTEM MONITOR",
+    description: "Monitor your computer and IRIS runtime.",
   },
   settings: {
-    title: 'SETTINGS',
-    description: 'Configure your IRIS environment.',
+    title: "SETTINGS",
+    description: "Configure your IRIS environment.",
   },
-}
+};
 
 function App() {
-  const [activePage, setActivePage] = useState('assistant')
-  const [activities, setActivities] = useState([])
-  const [bridgeStatus, setBridgeStatus] = useState('checking')
+  const [activePage, setActivePage] = useState("assistant");
+  const [activeConversationId, setActiveConversationId] = useState(null);
+  const [activities, setActivities] = useState([]);
+  const [bridgeStatus, setBridgeStatus] = useState("checking");
 
-  const currentPage = PAGES[activePage] || PAGES.assistant
+  const currentPage = PAGES[activePage] || PAGES.assistant;
 
   const recordActivity = useCallback((title, description) => {
     const activity = {
       id: `${Date.now()}-${Math.random()}`,
       title,
       description,
-      time: new Intl.DateTimeFormat('en-KE', {
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
+      time: new Intl.DateTimeFormat("en-KE", {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
       }).format(new Date()),
-    }
+    };
 
-    setActivities((previous) => [activity, ...previous].slice(0, 20))
-  }, [])
+    setActivities((previous) => [activity, ...previous].slice(0, 20));
+  }, []);
 
   useEffect(() => {
-    let isMounted = true
+    let isMounted = true;
 
     const verifyConnection = async () => {
       try {
-        const response = await checkIrisHealth()
+        const response = await checkIrisHealth();
 
         if (isMounted) {
-          setBridgeStatus(response.ok ? 'online' : 'offline')
+          setBridgeStatus(response.ok ? "online" : "offline");
         }
       } catch {
         if (isMounted) {
-          setBridgeStatus('offline')
+          setBridgeStatus("offline");
         }
       }
-    }
+    };
 
-    verifyConnection()
+    verifyConnection();
 
-    const interval = window.setInterval(verifyConnection, 15000)
+    const interval = window.setInterval(verifyConnection, 15000);
 
     return () => {
-      isMounted = false
-      window.clearInterval(interval)
-    }
-  }, [])
+      isMounted = false;
+      window.clearInterval(interval);
+    };
+  }, []);
 
-  const handleNavigate = (page) => {
-    if (!PAGES[page]) return
+  const handleNavigate = useCallback((page) => {
+    if (!PAGES[page]) return;
 
-    setActivePage(page)
+    setActivePage(page);
 
     if (page !== activePage) {
       recordActivity(
-        'Dashboard navigation',
+        "Dashboard navigation",
         `Opened the ${PAGES[page].title} section.`,
-      )
+      );
     }
-  }
+  }, [activePage, recordActivity]);
+
+  const handleOpenConversation = useCallback((conversationId) => {
+    setActiveConversationId(Number(conversationId));
+    setActivePage("assistant");
+
+    recordActivity(
+      "Conversation opened",
+      `Resumed conversation #${conversationId}.`,
+    );
+  }, [recordActivity]);
 
   const handleQuickAction = (action) => {
     recordActivity(
-      'Quick action selected',
+      "Quick action selected",
       `${action.title} was selected. This action is not connected to the Python runtime yet.`,
-    )
-  }
+    );
+  };
 
   return (
     <div className="flex h-screen min-h-[600px] overflow-hidden bg-[#060A12] text-[#E8F1FA]">
@@ -143,10 +155,14 @@ function App() {
             </p>
           </div>
 
-          {activePage === 'assistant' ? (
+          {activePage === "assistant" ? (
             <div className="grid grid-cols-1 items-start gap-5 2xl:grid-cols-12">
               <div className="min-w-0 space-y-5 2xl:col-span-8">
-                <AssistantPanel onActivity={recordActivity} />
+                <AssistantPanel
+                  conversationId={activeConversationId}
+                  onConversationChange={setActiveConversationId}
+                  onActivity={recordActivity}
+                />
 
                 <QuickActions onSelectAction={handleQuickAction} />
               </div>
@@ -157,6 +173,10 @@ function App() {
                 <RecentActivity activities={activities} />
               </aside>
             </div>
+          ) : activePage === "conversations" ? (
+            <ConversationsPage
+              onOpenConversation={handleOpenConversation}
+            />
           ) : (
             <div className="flex min-h-[320px] flex-col items-center justify-center rounded-2xl border border-white/[0.07] bg-[#0C1421] p-8 text-center">
               <h2 className="font-display text-lg font-semibold text-white">
@@ -172,7 +192,7 @@ function App() {
 
         <footer className="flex h-9 shrink-0 items-center justify-between border-t border-white/[0.06] px-6 text-[10px] text-slate-600">
           <span>
-            IRIS — INTEGRATED REASONING & INTELLIGENCE SYSTEM
+            IRIS - INTEGRATED REASONING &amp; INTELLIGENCE SYSTEM
           </span>
 
           <span className="font-mono">
@@ -181,7 +201,7 @@ function App() {
         </footer>
       </main>
     </div>
-  )
+  );
 }
 
-export default App
+export default App;
