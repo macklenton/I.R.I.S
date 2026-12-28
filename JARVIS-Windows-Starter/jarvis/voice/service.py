@@ -1,5 +1,4 @@
-﻿
-import logging
+﻿import logging
 import os
 import queue
 import re
@@ -32,21 +31,19 @@ BLOCK_SIZE = 4000
 AUDIO_QUEUE_SIZE = 100
 EVENT_QUEUE_SIZE = 50
 
-WHISPER_MODEL_SIZE = os.getenv(
-    "IRIS_WHISPER_MODEL", "small.en"
-)
+WHISPER_MODEL_SIZE = os.getenv("IRIS_WHISPER_MODEL", "small.en")
 
 WHISPER_DEVICE = "cpu"
 WHISPER_COMPUTE_TYPE = "int8"
 
-WHISPER_CPU_THREADS = int(
-    os.getenv("IRIS_WHISPER_CPU_THREADS", "4")
-)
+WHISPER_CPU_THREADS = int(os.getenv("IRIS_WHISPER_CPU_THREADS", "4"))
 
 COMMAND_TIMEOUT_SECONDS = 15
 
 # Audio segmentation configuration.
 SILENCE_BLOCKS = 3
+SPEECH_START_BLOCKS = 2
+
 MIN_SPEECH_SECONDS = 0.5
 MAX_SPEECH_SECONDS = 8.0
 
@@ -57,16 +54,9 @@ SPEECH_PEAK_THRESHOLD = 1100
 
 # Recognition context: common IRIS computer commands.
 RECOGNITION_PROMPT = (
-    "IRIS computer assistant. "
-    "Computer commands include open, close, launch, "
-    "start, stop, search, find, browse, visit, "
-    "Chrome, Google Chrome, Firefox, Edge, "
-    "Netflix, YouTube, GitHub, Google, "
-    "folder, file, desktop, downloads, documents, "
-    "applications, settings, shutdown, "
-    "Hey IRIS, Hello IRIS."
+    "A person speaking naturally to a computer assistant "
+    "in English."
 )
-
 
 class VoiceService:
     """Continuous Faster-Whisper recognition and Fish Audio TTS."""
@@ -84,9 +74,7 @@ class VoiceService:
     def __init__(self):
         self.activation_mode = "wake_word"
 
-        self.processing_mode = (
-            "faster_whisper_local_recognition_cloud_tts"
-        )
+        self.processing_mode = "faster_whisper_local_recognition_cloud_tts"
 
         self.wake_phrase = "Hey IRIS / Hello IRIS"
 
@@ -105,13 +93,9 @@ class VoiceService:
         self._stream = None
         self._worker = None
 
-        self._audio_queue = queue.Queue(
-            maxsize=AUDIO_QUEUE_SIZE
-        )
+        self._audio_queue = queue.Queue(maxsize=AUDIO_QUEUE_SIZE)
 
-        self._events = queue.Queue(
-            maxsize=EVENT_QUEUE_SIZE
-        )
+        self._events = queue.Queue(maxsize=EVENT_QUEUE_SIZE)
 
         self._lock = threading.RLock()
         self._stop_event = threading.Event()
@@ -130,9 +114,7 @@ class VoiceService:
 
     def _initialize_provider(self):
         if not os.getenv("FISH_API_KEY"):
-            self.last_error = (
-                "Fish Audio API key is not configured."
-            )
+            self.last_error = "Fish Audio API key is not configured."
             logger.warning(self.last_error)
             return
 
@@ -140,14 +122,10 @@ class VoiceService:
             self.provider = FishAudioProvider()
             self.last_error = None
 
-            logger.info(
-                "IRIS Fish Audio provider initialized."
-            )
+            logger.info("IRIS Fish Audio provider initialized.")
 
         except Exception:
-            self.last_error = (
-                "Fish Audio provider initialization failed."
-            )
+            self.last_error = "Fish Audio provider initialization failed."
             logger.exception(self.last_error)
 
     def _initialize_recognition(self):
@@ -178,12 +156,9 @@ class VoiceService:
 
         except Exception as error:
             self.recognition_model = None
-
             self.recognition_error = str(error)
 
-            logger.exception(
-                "Faster-Whisper initialization failed."
-            )
+            logger.exception("Faster-Whisper initialization failed.")
 
     # -----------------------------------------------------
     # TEXT PROCESSING
@@ -193,7 +168,6 @@ class VoiceService:
     def _normalize(text):
         text = str(text).lower()
         text = re.sub(r"[^a-z0-9\s]", " ", text)
-
         return " ".join(text.split())
 
     def _put_event(self, event):
@@ -201,9 +175,7 @@ class VoiceService:
             self._events.put_nowait(event)
 
         except queue.Full:
-            logger.warning(
-                "IRIS event queue is full; dropping event."
-            )
+            logger.warning("IRIS event queue is full; dropping event.")
 
     def get_next_event(self):
         try:
@@ -229,18 +201,9 @@ class VoiceService:
     # MICROPHONE
     # -----------------------------------------------------
 
-    def _audio_callback(
-        self,
-        indata,
-        frames,
-        time_info,
-        status,
-    ):
+    def _audio_callback(self, indata, frames, time_info, status):
         if status:
-            logger.warning(
-                "Microphone status: %s",
-                status,
-            )
+            logger.warning("Microphone status: %s", status)
 
         if self._stop_event.is_set():
             return
@@ -261,19 +224,15 @@ class VoiceService:
                 self._audio_queue.put_nowait(audio)
 
             except queue.Full:
-                logger.warning(
-                    "IRIS audio queue is full."
-                )
+                logger.warning("IRIS audio queue is full.")
 
     def start_listening(self):
         """Start continuous microphone capture."""
 
         with self._lock:
-
             if self.recognition_model is None:
                 raise RuntimeError(
-                    self.recognition_error
-                    or "Faster-Whisper is unavailable."
+                    self.recognition_error or "Faster-Whisper is unavailable."
                 )
 
             if self.is_listening:
@@ -318,18 +277,13 @@ class VoiceService:
                 self.phase = "standby"
                 self.last_error = None
 
-                logger.info(
-                    "IRIS continuous listening started."
-                )
+                logger.info("IRIS continuous listening started.")
 
                 return {
                     "ok": True,
                     "is_listening": True,
                     "phase": self.phase,
-                    "message": (
-                        "IRIS is listening for "
-                        "Hey IRIS or Hello IRIS."
-                    ),
+                    "message": "IRIS is listening for Hey IRIS or Hello IRIS.",
                 }
 
             except Exception as error:
@@ -340,9 +294,7 @@ class VoiceService:
                         self._stream.close()
 
                     except Exception:
-                        logger.exception(
-                            "Microphone cleanup failed."
-                        )
+                        logger.exception("Microphone cleanup failed.")
 
                 self._stream = None
                 self._worker = None
@@ -351,9 +303,7 @@ class VoiceService:
                 self.phase = "error"
                 self.last_error = str(error)
 
-                logger.exception(
-                    "Could not start microphone capture."
-                )
+                logger.exception("Could not start microphone capture.")
 
                 raise RuntimeError(
                     f"Could not open microphone device "
@@ -366,25 +316,16 @@ class VoiceService:
 
     @staticmethod
     def _audio_level(audio_bytes):
-        samples = np.frombuffer(
-            audio_bytes,
-            dtype=np.int16,
-        )
+        samples = np.frombuffer(audio_bytes, dtype=np.int16)
 
         if samples.size == 0:
             return 0.0, 0
 
         samples_float = samples.astype(np.float32)
 
-        rms = float(
-            np.sqrt(
-                np.mean(samples_float * samples_float)
-            )
-        )
+        rms = float(np.sqrt(np.mean(samples_float * samples_float)))
 
-        peak = int(
-            np.max(np.abs(samples.astype(np.int32)))
-        )
+        peak = int(np.max(np.abs(samples.astype(np.int32))))
 
         return rms, peak
 
@@ -403,10 +344,7 @@ class VoiceService:
     def _transcribe_audio(self, audio_bytes):
         """Transcribe one complete speech segment."""
 
-        samples = np.frombuffer(
-            audio_bytes,
-            dtype=np.int16,
-        )
+        samples = np.frombuffer(audio_bytes, dtype=np.int16)
 
         if samples.size == 0:
             return ""
@@ -414,45 +352,58 @@ class VoiceService:
         audio = samples.astype(np.float32) / 32768.0
 
         try:
-            segments, info = (
-                self.recognition_model.transcribe(
-                    audio,
-                    language="en",
-                    task="transcribe",
-                    beam_size=1,
-                    best_of=1,
-                    temperature=0,
-                    condition_on_previous_text=False,
-                    initial_prompt=RECOGNITION_PROMPT,
-                    vad_filter=False,
-                    no_speech_threshold=0.6,
-                    log_prob_threshold=-1.0,
-                    compression_ratio_threshold=2.4,
-                )
+            segments, info = self.recognition_model.transcribe(
+                audio,
+                language="en",
+                task="transcribe",
+                beam_size=1,
+                best_of=1,
+                temperature=0,
+                condition_on_previous_text=False,
+                initial_prompt=RECOGNITION_PROMPT,
+                vad_filter=False,
+                no_speech_threshold=0.6,
+                log_prob_threshold=-1.0,
+                compression_ratio_threshold=2.4,
             )
 
             # Faster-Whisper returns a lazy generator.
-            # Consume it to complete transcription.
-            transcript = " ".join(
-                segment.text.strip()
-                for segment in segments
-                if segment.text.strip()
-            )
+            # Consume it and reject unreliable segments.
+            accepted_segments = []
+
+            for segment in segments:
+                text = segment.text.strip()
+
+                if not text:
+                    continue
+
+                no_speech_probability = getattr(segment, "no_speech_prob", 0.0)
+                average_log_probability = getattr(segment, "avg_logprob", 0.0)
+
+                if no_speech_probability > 0.6:
+                    logger.debug(
+                        "Rejected speech segment: no-speech probability %.3f",
+                        no_speech_probability,
+                    )
+                    continue
+
+                if average_log_probability < -1.0:
+                    logger.debug(
+                        "Rejected speech segment: average log probability %.3f",
+                        average_log_probability,
+                    )
+                    continue
+
+                accepted_segments.append(text)
+
+            transcript = " ".join(accepted_segments)
 
             transcript = self._normalize(transcript)
-
-            if transcript:
-                logger.info(
-                    "IRIS recognized speech: %s",
-                    transcript,
-                )
 
             return transcript
 
         except Exception:
-            logger.exception(
-                "Faster-Whisper transcription failed."
-            )
+            logger.exception("Faster-Whisper transcription failed.")
 
             return ""
 
@@ -461,23 +412,18 @@ class VoiceService:
     # -----------------------------------------------------
 
     def _recognition_loop(self):
-        logger.info(
-            "IRIS Faster-Whisper recognition worker started."
-        )
+        logger.info("IRIS Faster-Whisper recognition worker started.")
 
         pre_roll = deque(maxlen=3)
-
         speech_frames = []
         silence_count = 0
+        speech_start_count = 0
 
         speech_active = False
 
         while not self._stop_event.is_set():
-
             try:
-                audio = self._audio_queue.get(
-                    timeout=0.25
-                )
+                audio = self._audio_queue.get(timeout=0.25)
 
             except queue.Empty:
                 self._check_command_timeout()
@@ -487,16 +433,20 @@ class VoiceService:
                 is_speech = self._is_speech(audio)
 
                 if not speech_active:
-
                     if is_speech:
-                        speech_active = True
+                        speech_start_count += 1
+                        pre_roll.append(audio)
 
-                        speech_frames = list(pre_roll)
-                        speech_frames.append(audio)
+                        if speech_start_count >= SPEECH_START_BLOCKS:
+                            speech_active = True
 
-                        silence_count = 0
+                            speech_frames = list(pre_roll)
+
+                            silence_count = 0
+                            speech_start_count = 0
 
                     else:
+                        speech_start_count = 0
                         pre_roll.append(audio)
 
                 else:
@@ -508,11 +458,7 @@ class VoiceService:
                     else:
                         silence_count += 1
 
-                    duration = (
-                        len(speech_frames)
-                        * BLOCK_SIZE
-                        / SAMPLE_RATE
-                    )
+                    duration = len(speech_frames) * BLOCK_SIZE / SAMPLE_RATE
 
                     finished = (
                         silence_count >= SILENCE_BLOCKS
@@ -521,36 +467,26 @@ class VoiceService:
 
                     if finished:
                         if duration >= MIN_SPEECH_SECONDS:
-                            audio_segment = b"".join(
-                                speech_frames
-                            )
+                            audio_segment = b"".join(speech_frames)
 
-                            transcript = (
-                                self._transcribe_audio(
-                                    audio_segment
-                                )
-                            )
+                            transcript = self._transcribe_audio(audio_segment)
 
                             if transcript:
-                                self._process_transcript(
-                                    transcript
-                                )
+                                self._process_transcript(transcript)
 
                         speech_frames = []
                         silence_count = 0
+                        speech_start_count = 0
+
                         speech_active = False
                         pre_roll.clear()
 
                 self._check_command_timeout()
 
             except Exception:
-                logger.exception(
-                    "IRIS recognition worker error."
-                )
+                logger.exception("IRIS recognition worker error.")
 
-        logger.info(
-            "IRIS Faster-Whisper recognition worker stopped."
-        )
+        logger.info("IRIS Faster-Whisper recognition worker stopped.")
 
     def _check_command_timeout(self):
         if not self._awaiting_command:
@@ -559,9 +495,7 @@ class VoiceService:
         if time.monotonic() <= self._command_deadline:
             return
 
-        logger.info(
-            "IRIS command listening window expired."
-        )
+        logger.info("IRIS command listening window expired.")
 
         self._awaiting_command = False
         self._wake_armed = False
@@ -578,10 +512,7 @@ class VoiceService:
         self._wake_armed = True
         self._awaiting_command = True
 
-        self._command_deadline = (
-            time.monotonic()
-            + COMMAND_TIMEOUT_SECONDS
-        )
+        self._command_deadline = time.monotonic() + COMMAND_TIMEOUT_SECONDS
 
         self.phase = "listening_for_command"
 
@@ -590,14 +521,12 @@ class VoiceService:
             "phrase": phrase,
         })
 
-        logger.info(
-            "IRIS wake phrase detected: %s",
-            phrase,
-        )
+        logger.info("IRIS wake phrase detected: %s", phrase)
 
     # -----------------------------------------------------
     # COMPLETED SPEECH
     # -----------------------------------------------------
+
     def _process_transcript(self, transcript):
         """
         Process completed speech.
@@ -619,22 +548,17 @@ class VoiceService:
         if not transcript:
             return
 
-        logger.info(
-            "IRIS recognized speech: %s",
-            transcript,
-        )
+        logger.info("IRIS recognized speech: %s", transcript)
 
         # -------------------------------------------------
         # SHUTDOWN DETECTION
         # -------------------------------------------------
 
         for phrase in self.SHUTDOWN_PHRASES:
-
             if (
                 transcript == phrase
                 or transcript.startswith(phrase + " ")
             ):
-
                 self._handle_shutdown()
                 return
 
@@ -642,27 +566,19 @@ class VoiceService:
         # WAKE PHRASE DETECTION
         # -------------------------------------------------
 
-                # -------------------------------------------------
-        # WAKE PHRASE DETECTION
-        # -------------------------------------------------
-
         wake_match = re.match(
-            r"^(?:(?:hey|hello|hi)\s+iris\s*)+(.*)$",
+            r"^(hey|hello)\s+iris\b(?:\s+(.*))?$",
             transcript,
         )
 
         if wake_match:
+            detected_phrase = f"{wake_match.group(1)} iris"
 
-            detected_phrase = "hey iris"
-
-            remainder = (
-                wake_match.group(1) or ""
-            ).strip()
+            remainder = (wake_match.group(2) or "").strip()
 
             self._activate_wake(detected_phrase)
 
             if remainder:
-
                 repeated_wake_only = re.fullmatch(
                     r"(?:(?:hey|hello|hi)\s+iris\s*)+",
                     remainder,
@@ -678,9 +594,7 @@ class VoiceService:
         # -------------------------------------------------
 
         if self._awaiting_command:
-
             if time.monotonic() <= self._command_deadline:
-
                 self._process_command(transcript)
                 return
 
@@ -692,9 +606,8 @@ class VoiceService:
 
             self.phase = "standby"
 
-            logger.info(
-                "IRIS returned to wake-word standby."
-            )
+            logger.info("IRIS returned to wake-word standby.")
+
     # -----------------------------------------------------
     # COMMAND EVENTS
     # -----------------------------------------------------
@@ -721,10 +634,7 @@ class VoiceService:
             "transcript": command,
         })
 
-        logger.info(
-            "IRIS voice command received: %s",
-            command,
-        )
+        logger.info("IRIS voice command received: %s", command)
 
     # -----------------------------------------------------
     # SHUTDOWN
@@ -734,9 +644,7 @@ class VoiceService:
         if self.phase == "shutdown_requested":
             return
 
-        logger.info(
-            "IRIS voice shutdown phrase detected."
-        )
+        logger.info("IRIS voice shutdown phrase detected.")
 
         self._awaiting_command = False
         self._wake_armed = False
@@ -780,9 +688,7 @@ class VoiceService:
             "recognition_engine": "faster-whisper",
             "recognition_model": WHISPER_MODEL_SIZE,
             "recognition_device": WHISPER_DEVICE,
-            "recognition_compute_type": (
-                WHISPER_COMPUTE_TYPE
-            ),
+            "recognition_compute_type": WHISPER_COMPUTE_TYPE,
             "activation_mode": self.activation_mode,
             "processing_mode": self.processing_mode,
             "wake_phrase": self.wake_phrase,
@@ -825,21 +731,17 @@ class VoiceService:
     def speak(self, text: str) -> bytes:
         if self.provider is None:
             raise RuntimeError(
-                "Fish Audio is unavailable. "
-                "Check FISH_API_KEY."
+                "Fish Audio is unavailable. Check FISH_API_KEY."
             )
 
         try:
             return self.provider.synthesize(text)
 
         except Exception:
-            logger.exception(
-                "IRIS Fish Audio speech generation failed."
-            )
+            logger.exception("IRIS Fish Audio speech generation failed.")
 
             raise RuntimeError(
-                "IRIS could not generate speech. "
-                "Check the backend logs."
+                "IRIS could not generate speech. Check the backend logs."
             )
 
     # -----------------------------------------------------
@@ -866,28 +768,19 @@ class VoiceService:
                 stream.stop()
 
             except Exception:
-                logger.exception(
-                    "Could not stop microphone stream."
-                )
+                logger.exception("Could not stop microphone stream.")
 
             finally:
                 try:
                     stream.close()
 
                 except Exception:
-                    logger.exception(
-                        "Could not close microphone stream."
-                    )
+                    logger.exception("Could not close microphone stream.")
 
-        if (
-            worker is not None
-            and worker is not threading.current_thread()
-        ):
+        if worker is not None and worker is not threading.current_thread():
             worker.join(timeout=3)
 
-        logger.info(
-            "IRIS microphone listening stopped."
-        )
+        logger.info("IRIS microphone listening stopped.")
 
         return {
             "ok": True,
@@ -899,6 +792,4 @@ class VoiceService:
     def close(self):
         self.stop_listening()
 
-        logger.info(
-            "IRIS voice service closed."
-        )
+        logger.info("IRIS voice service closed.")
