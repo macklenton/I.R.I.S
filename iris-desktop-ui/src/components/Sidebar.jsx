@@ -3,7 +3,6 @@ import { CircleDot, Cpu, ShieldCheck } from 'lucide-react'
 import { NAV_ITEMS, OPERATOR_PROFILE } from '../data/mockData'
 
 const HIDDEN_NAV_ITEMS = [
-  'conversations',
   'memory',
   'file-explorer',
   'applications',
